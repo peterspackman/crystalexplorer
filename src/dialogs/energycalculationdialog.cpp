@@ -46,6 +46,8 @@ void EnergyCalculationDialog::initConnections() {
           &EnergyCalculationDialog::handleModelChange);
   connect(userWavefunctionRadioButton, &QRadioButton::toggled, this,
           &EnergyCalculationDialog::handleModelChange);
+  connect(wavefunctionCombobox, &QComboBox::currentIndexChanged, this,
+          &EnergyCalculationDialog::handleModelChange);
   connect(editWavefunctionInputFileCheckBox, &QCheckBox::toggled, this,
           &EnergyCalculationDialog::handleModelChange);
 }
@@ -83,9 +85,14 @@ void EnergyCalculationDialog::handleModelChange() {
   }
 
   wavefunctionCombobox->setEnabled(userWavefunctionRadioButton->isChecked());
+  const int selected = wavefunctionCombobox->currentIndex() - 1;
+  const auto *existing = userWavefunctionRadioButton->isChecked() && selected >= 0 &&
+                                 static_cast<size_t>(selected) < m_wavefunctions.size()
+                             ? m_wavefunctions[selected] : nullptr;
   for (auto &wfn : m_requiredWavefunctions) {
-    wfn.method = m_method;
-    wfn.basis = m_basis;
+    wfn.method = existing ? existing->parameters().method : m_method;
+    wfn.basis = existing ? existing->parameters().basis : m_basis;
+    wfn.program = existing ? existing->parameters().program : wfn::Program::Occ;
     wfn.userEditRequested = editWavefunctionInputFileCheckBox->isChecked();
   }
 }
@@ -188,8 +195,11 @@ QString EnergyCalculationDialog::selectedEnergyModel() const {
 }
 
 void EnergyCalculationDialog::validate() {
-
-  if (methodIsDefined() || wavefunctionCombobox->currentIndex() != 0) {
+  handleModelChange();
+  const int selected = wavefunctionCombobox->currentIndex() - 1;
+  if (methodIsDefined() ||
+      (userWavefunctionRadioButton->isChecked() && selected >= 0 &&
+       static_cast<size_t>(selected) < m_wavefunctions.size())) {
     for (auto &wfn : m_requiredWavefunctions) {
       wfn.accepted = true;
     }
@@ -201,13 +211,14 @@ void EnergyCalculationDialog::validate() {
 
 void EnergyCalculationDialog::updateWavefunctionComboBox() {
   wavefunctionCombobox->clear();
+  m_wavefunctions.clear();
   QStringList items{"Generate New Wavefunction"};
 
   if (m_structure) {
-    for (const auto *child : m_structure->children()) {
-      const MolecularWavefunction *wfn =
-          qobject_cast<const MolecularWavefunction *>(child);
+    for (auto *child : m_structure->children()) {
+      auto *wfn = qobject_cast<MolecularWavefunction *>(child);
       if (wfn) {
+        m_wavefunctions.push_back(wfn);
         items.append(wfn->description());
       }
     }
