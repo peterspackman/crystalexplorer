@@ -4,6 +4,7 @@
 #include "scene_export_data.h"
 #include "settings.h"
 #include <QElapsedTimer>
+#include <QScopeGuard>
 
 namespace cx::graphics {
 
@@ -108,10 +109,11 @@ FrameworkRenderer::getPairPositions(const FragmentDimer &pair) const {
 void FrameworkRenderer::handleInteractionsUpdate() {
   if (!m_needsUpdate)
     return;
-  if (!m_structure || !m_interactions)
-    return;
-
   beginUpdates();
+  const auto finishUpdates = qScopeGuard([this]() {
+    endUpdates();
+    m_needsUpdate = false;
+  });
   m_ellipsoidRenderer->clear();
   m_lineRenderer->clear();
   m_cylinderRenderer->clear();
@@ -119,7 +121,8 @@ void FrameworkRenderer::handleInteractionsUpdate() {
   m_cylinderImpostorRenderer->clear();
   m_labelRenderer->clear();
 
-  if (m_options.display == FrameworkOptions::Display::None)
+  if (!m_structure || !m_interactions ||
+      m_options.display == FrameworkOptions::Display::None)
     return;
 
   // Check impostor setting once per update for performance
@@ -154,155 +157,158 @@ void FrameworkRenderer::handleInteractionsUpdate() {
       uniqueInteractions.size() < uniquePairs.size())
     return;
 
-  QColor color = m_options.customColor;
-  if (m_options.coloring == FrameworkOptions::Coloring::Component) {
-    color = m_interactionComponentColors.value(
-        m_options.component.toLower(), m_defaultInteractionComponentColor);
-  }
-
-  std::vector<std::tuple<QColor, double, QString>> energies;
-  energies.reserve(uniqueInteractions.size());
-
-  double emin = std::numeric_limits<double>::max();
-  double emax = std::numeric_limits<double>::min();
-
-  for (const auto *interaction : uniqueInteractions) {
-    QColor c = color;
-    double energy = 0.0;
-    QString label = "";
-    if (interaction) {
-      energy = interaction->getComponent(m_options.component);
-      if (m_options.coloring == FrameworkOptions::Coloring::Interaction) {
-        c = interaction->color();
-      }
-      switch (m_options.labels) {
-      case FrameworkOptions::LabelDisplay::Value:
-        label = QString::number(energy, 'd', 1);
-        break;
-      case FrameworkOptions::LabelDisplay::Interaction: {
-        const auto &params = interaction->parameters();
-        label = interaction->label();
-        break;
-      }
-      case FrameworkOptions::LabelDisplay::Fragments: {
-        const auto &params = interaction->parameters();
-        label = m_structure->getFragmentLabel(
-                    params.fragmentDimer.a.asymmetricFragmentIndex) +
-                ":" +
-                m_structure->getFragmentLabel(
-                    params.fragmentDimer.b.asymmetricFragmentIndex);
-        break;
-      }
-      default:
-        break;
-      }
+  const auto components = m_options.activeComponents();
+  for (const auto &layer : components) {
+    QColor color = m_options.customColor;
+    if (m_options.coloring == FrameworkOptions::Coloring::Component) {
+      color = m_interactionComponentColors.value(
+          layer.name.toLower(), m_defaultInteractionComponentColor);
     }
-    emin = qMin(energy, emin);
-    emax = qMax(energy, emax);
-    energies.push_back({c, energy, label});
-  }
 
-  if (m_options.coloring == FrameworkOptions::Coloring::Value) {
-    // Blue (binding/negative) to White (neutral) to Orange (repulsive/positive)
-    // For tricolor map, ensure range spans from negative to positive
-    double minVal = qMin(emin, 0.0);
-    double maxVal = qMax(emax, 0.0);
-    ColorMap cmap("OrangeWhiteBlue", minVal, maxVal);
-    for (auto &[color, energy, label] : energies) {
-      color = cmap(energy);
-    }
-  }
+    std::vector<std::tuple<QColor, double, QString>> energies;
+    energies.reserve(uniqueInteractions.size());
 
-  const bool inv = pairSettings.allowInversion;
+    double emin = std::numeric_limits<double>::max();
+    double emax = std::numeric_limits<double>::min();
 
-  const auto selectedFragments = m_structure->selectedFragments();
-  ankerl::unordered_dense::set<FragmentIndex, FragmentIndexHash> selected(
-      selectedFragments.begin(), selectedFragments.end());
-
-  for (const auto &[fragIndex, molPairs] : fragmentPairs.pairs) {
-    for (const auto &[pair, uniqueIndex] : molPairs) {
-      if (selected.size() != 0) {
-        if (m_options.showOnlySelectedFragmentInteractions &&
-            selected.size() > 1) {
-          if (selected.find(pair.index.a) == selected.end() ||
-              selected.find(pair.index.b) == selected.end())
-            continue;
-        } else {
-          if (selected.find(pair.index.a) == selected.end() &&
-              selected.find(pair.index.b) == selected.end())
-            continue;
+    for (const auto *interaction : uniqueInteractions) {
+      QColor c = color;
+      double energy = 0.0;
+      QString label = "";
+      if (interaction) {
+        energy = interaction->getComponent(layer.name);
+        if (m_options.coloring == FrameworkOptions::Coloring::Interaction) {
+          c = interaction->color();
+        }
+        switch (m_options.labels) {
+        case FrameworkOptions::LabelDisplay::Value:
+          label = QString::number(energy, 'd', 1);
+          break;
+        case FrameworkOptions::LabelDisplay::Interaction: {
+          const auto &params = interaction->parameters();
+          label = interaction->label();
+          break;
+        }
+        case FrameworkOptions::LabelDisplay::Fragments: {
+          const auto &params = interaction->parameters();
+          label = m_structure->getFragmentLabel(
+                      params.fragmentDimer.a.asymmetricFragmentIndex) +
+                  ":" +
+                  m_structure->getFragmentLabel(
+                      params.fragmentDimer.b.asymmetricFragmentIndex);
+          break;
+        }
+        default:
+          break;
         }
       }
-      auto [color, energy, label] = energies[uniqueIndex];
-      if ((m_options.cutoff != 0.0) && (std::abs(energy) <= m_options.cutoff))
-        continue;
-      double scale = -energy * thickness();
-      if (std::abs(scale) < 1e-4)
-        continue;
+      if (components.size() > 1 && !label.isEmpty())
+        label = layer.name + ": " + label;
+      emin = qMin(energy, emin);
+      emax = qMax(energy, emax);
+      energies.push_back({c, energy, label});
+    }
 
-      auto [va, vb] = getPairPositions(pair);
-      QVector3D m = va + (vb - va) * 0.5;
+    if (m_options.coloring == FrameworkOptions::Coloring::Value) {
+      // Blue (binding/negative) to White (neutral) to Orange (repulsive/positive)
+      // For tricolor map, ensure range spans from negative to positive
+      double minVal = qMin(emin, 0.0);
+      double maxVal = qMax(emax, 0.0);
+      ColorMap cmap("OrangeWhiteBlue", minVal, maxVal);
+      for (auto &[color, energy, label] : energies) {
+        color = cmap(energy);
+      }
+    }
 
-      const double lineWidth = DrawingStyleConstants::bondLineWidth;
+    const bool inv = pairSettings.allowInversion;
 
-      if (inv) {
-        if (pair.index.b > pair.index.a)
+    const auto selectedFragments = m_structure->selectedFragments();
+    ankerl::unordered_dense::set<FragmentIndex, FragmentIndexHash> selected(
+        selectedFragments.begin(), selectedFragments.end());
+
+    for (const auto &[fragIndex, molPairs] : fragmentPairs.pairs) {
+      for (const auto &[pair, uniqueIndex] : molPairs) {
+        if (selected.size() != 0) {
+          if (m_options.showOnlySelectedFragmentInteractions &&
+              selected.size() > 1) {
+            if (selected.find(pair.index.a) == selected.end() ||
+                selected.find(pair.index.b) == selected.end())
+              continue;
+          } else {
+            if (selected.find(pair.index.a) == selected.end() &&
+                selected.find(pair.index.b) == selected.end())
+              continue;
+          }
+        }
+        auto [color, energy, label] = energies[uniqueIndex];
+        if ((layer.cutoff != 0.0) && (std::abs(energy) <= layer.cutoff))
           continue;
-        if (m_options.display == FrameworkOptions::Display::Tubes) {
-          if (useImpostors) {
-            // Use impostor renderers
-            cx::graphics::addSphereToSphereRenderer(m_sphereImpostorRenderer,
-                                                    va, color, std::abs(scale));
-            cx::graphics::addSphereToSphereRenderer(m_sphereImpostorRenderer,
-                                                    vb, color, std::abs(scale));
-            cx::graphics::addCylinderToCylinderRenderer(
-                m_cylinderImpostorRenderer, va, vb, color, color, scale);
-          } else {
-            // Use geometry-based renderers
-            cx::graphics::addSphereToEllipsoidRenderer(m_ellipsoidRenderer, va,
-                                                       color, std::abs(scale));
-            cx::graphics::addSphereToEllipsoidRenderer(m_ellipsoidRenderer, vb,
-                                                       color, std::abs(scale));
-            cx::graphics::addCylinderToCylinderRenderer(
-                m_cylinderRenderer, va, vb, color, color, scale);
+        double scale = -energy * thickness();
+        if (std::abs(scale) < 1e-4)
+          continue;
+
+        auto [va, vb] = getPairPositions(pair);
+        QVector3D m = va + (vb - va) * 0.5;
+
+        const double lineWidth = DrawingStyleConstants::bondLineWidth;
+
+        if (inv) {
+          if (pair.index.b > pair.index.a)
+            continue;
+          if (m_options.display == FrameworkOptions::Display::Tubes) {
+            if (useImpostors) {
+              // Use impostor renderers
+              cx::graphics::addSphereToSphereRenderer(m_sphereImpostorRenderer,
+                                                      va, color, std::abs(scale));
+              cx::graphics::addSphereToSphereRenderer(m_sphereImpostorRenderer,
+                                                      vb, color, std::abs(scale));
+              cx::graphics::addCylinderToCylinderRenderer(
+                  m_cylinderImpostorRenderer, va, vb, color, color, scale);
+            } else {
+              // Use geometry-based renderers
+              cx::graphics::addSphereToEllipsoidRenderer(m_ellipsoidRenderer, va,
+                                                         color, std::abs(scale));
+              cx::graphics::addSphereToEllipsoidRenderer(m_ellipsoidRenderer, vb,
+                                                         color, std::abs(scale));
+              cx::graphics::addCylinderToCylinderRenderer(
+                  m_cylinderRenderer, va, vb, color, color, scale);
+            }
+          } else if (m_options.display == FrameworkOptions::Display::Lines) {
+            cx::graphics::addLineToLineRenderer(*m_lineRenderer, va, vb,
+                                                lineWidth, color);
           }
-        } else if (m_options.display == FrameworkOptions::Display::Lines) {
-          cx::graphics::addLineToLineRenderer(*m_lineRenderer, va, vb,
-                                              lineWidth, color);
-        }
-        if (!label.isEmpty())
-          cx::graphics::addTextToBillboardRenderer(*m_labelRenderer, m, label);
-      } else {
-        QVector3D m2 = va + (m - va) * 0.5;
-        if (m_options.display == FrameworkOptions::Display::Tubes) {
-          if (useImpostors) {
-            // Use impostor renderers
-            cx::graphics::addSphereToSphereRenderer(m_sphereImpostorRenderer,
-                                                    va, color, std::abs(scale));
-            cx::graphics::addSphereToSphereRenderer(m_sphereImpostorRenderer, m,
-                                                    color, std::abs(scale));
-            cx::graphics::addCylinderToCylinderRenderer(
-                m_cylinderImpostorRenderer, va, m, color, color, scale);
-          } else {
-            // Use geometry-based renderers
-            cx::graphics::addSphereToEllipsoidRenderer(m_ellipsoidRenderer, va,
-                                                       color, std::abs(scale));
-            cx::graphics::addSphereToEllipsoidRenderer(m_ellipsoidRenderer, m,
-                                                       color, std::abs(scale));
-            cx::graphics::addCylinderToCylinderRenderer(m_cylinderRenderer, va,
-                                                        m, color, color, scale);
+          if (!label.isEmpty())
+            cx::graphics::addTextToBillboardRenderer(*m_labelRenderer, m, label);
+        } else {
+          QVector3D m2 = va + (m - va) * 0.5;
+          if (m_options.display == FrameworkOptions::Display::Tubes) {
+            if (useImpostors) {
+              // Use impostor renderers
+              cx::graphics::addSphereToSphereRenderer(m_sphereImpostorRenderer,
+                                                      va, color, std::abs(scale));
+              cx::graphics::addSphereToSphereRenderer(m_sphereImpostorRenderer, m,
+                                                      color, std::abs(scale));
+              cx::graphics::addCylinderToCylinderRenderer(
+                  m_cylinderImpostorRenderer, va, m, color, color, scale);
+            } else {
+              // Use geometry-based renderers
+              cx::graphics::addSphereToEllipsoidRenderer(m_ellipsoidRenderer, va,
+                                                         color, std::abs(scale));
+              cx::graphics::addSphereToEllipsoidRenderer(m_ellipsoidRenderer, m,
+                                                         color, std::abs(scale));
+              cx::graphics::addCylinderToCylinderRenderer(m_cylinderRenderer, va,
+                                                          m, color, color, scale);
+            }
+          } else if (m_options.display == FrameworkOptions::Display::Lines) {
+            cx::graphics::addLineToLineRenderer(*m_lineRenderer, va, m, lineWidth,
+                                                color);
           }
-        } else if (m_options.display == FrameworkOptions::Display::Lines) {
-          cx::graphics::addLineToLineRenderer(*m_lineRenderer, va, m, lineWidth,
-                                              color);
+          if (!label.isEmpty())
+            cx::graphics::addTextToBillboardRenderer(*m_labelRenderer, m2, label);
         }
-        if (!label.isEmpty())
-          cx::graphics::addTextToBillboardRenderer(*m_labelRenderer, m2, label);
       }
     }
   }
-  endUpdates();
-  m_needsUpdate = false;
 }
 
 void FrameworkRenderer::draw(bool forPicking) {
@@ -395,125 +401,130 @@ FrameworkRenderer::generateFrameworkTubes() const {
       uniqueInteractions.size() < uniquePairs.size())
     return tubes;
 
-  QColor color = m_options.customColor;
-  if (m_options.coloring == FrameworkOptions::Coloring::Component) {
-    color = m_interactionComponentColors.value(
-        m_options.component.toLower(), m_defaultInteractionComponentColor);
-  }
-
-  std::vector<std::tuple<QColor, double, QString>> energies;
-  energies.reserve(uniqueInteractions.size());
-
-  double emin = std::numeric_limits<double>::max();
-  double emax = std::numeric_limits<double>::min();
-
-  for (const auto *interaction : uniqueInteractions) {
-    QColor c = color;
-    double energy = 0.0;
-    QString label = "";
-    if (interaction) {
-      energy = interaction->getComponent(m_options.component);
-      if (m_options.coloring == FrameworkOptions::Coloring::Interaction) {
-        c = interaction->color();
-      }
-      switch (m_options.labels) {
-      case FrameworkOptions::LabelDisplay::Value:
-        label = QString::number(energy, 'd', 1);
-        break;
-      case FrameworkOptions::LabelDisplay::Interaction: {
-        label = interaction->label();
-        break;
-      }
-      case FrameworkOptions::LabelDisplay::Fragments: {
-        const auto &params = interaction->parameters();
-        label = m_structure->getFragmentLabel(
-                    params.fragmentDimer.a.asymmetricFragmentIndex) +
-                ":" +
-                m_structure->getFragmentLabel(
-                    params.fragmentDimer.b.asymmetricFragmentIndex);
-        break;
-      }
-      default:
-        break;
-      }
+  const auto components = m_options.activeComponents();
+  for (const auto &layer : components) {
+    QColor color = m_options.customColor;
+    if (m_options.coloring == FrameworkOptions::Coloring::Component) {
+      color = m_interactionComponentColors.value(
+          layer.name.toLower(), m_defaultInteractionComponentColor);
     }
-    emin = qMin(energy, emin);
-    emax = qMax(energy, emax);
-    energies.push_back({c, energy, label});
-  }
 
-  if (m_options.coloring == FrameworkOptions::Coloring::Value) {
-    // Blue (binding/negative) to White (neutral) to Orange (repulsive/positive)
-    // For tricolor map, ensure range spans from negative to positive
-    double minVal = qMin(emin, 0.0);
-    double maxVal = qMax(emax, 0.0);
-    ColorMap cmap("OrangeWhiteBlue", minVal, maxVal);
-    for (auto &[color, energy, label] : energies) {
-      color = cmap(energy);
-    }
-  }
+    std::vector<std::tuple<QColor, double, QString>> energies;
+    energies.reserve(uniqueInteractions.size());
 
-  const bool inv = pairSettings.allowInversion;
-  const auto selectedFragments = m_structure->selectedFragments();
-  ankerl::unordered_dense::set<FragmentIndex, FragmentIndexHash> selected(
-      selectedFragments.begin(), selectedFragments.end());
+    double emin = std::numeric_limits<double>::max();
+    double emax = std::numeric_limits<double>::min();
 
-  for (const auto &[fragIndex, molPairs] : fragmentPairs.pairs) {
-    for (const auto &[pair, uniqueIndex] : molPairs) {
-      if (selected.size() != 0) {
-        if (m_options.showOnlySelectedFragmentInteractions &&
-            selected.size() > 1) {
-          if (selected.find(pair.index.a) == selected.end() ||
-              selected.find(pair.index.b) == selected.end())
-            continue;
-        } else {
-          if (selected.find(pair.index.a) == selected.end() &&
-              selected.find(pair.index.b) == selected.end())
-            continue;
+    for (const auto *interaction : uniqueInteractions) {
+      QColor c = color;
+      double energy = 0.0;
+      QString label = "";
+      if (interaction) {
+        energy = interaction->getComponent(layer.name);
+        if (m_options.coloring == FrameworkOptions::Coloring::Interaction) {
+          c = interaction->color();
+        }
+        switch (m_options.labels) {
+        case FrameworkOptions::LabelDisplay::Value:
+          label = QString::number(energy, 'd', 1);
+          break;
+        case FrameworkOptions::LabelDisplay::Interaction: {
+          label = interaction->label();
+          break;
+        }
+        case FrameworkOptions::LabelDisplay::Fragments: {
+          const auto &params = interaction->parameters();
+          label = m_structure->getFragmentLabel(
+                      params.fragmentDimer.a.asymmetricFragmentIndex) +
+                  ":" +
+                  m_structure->getFragmentLabel(
+                      params.fragmentDimer.b.asymmetricFragmentIndex);
+          break;
+        }
+        default:
+          break;
         }
       }
-      auto [tubeColor, energy, label] = energies[uniqueIndex];
-      if ((m_options.cutoff != 0.0) && (std::abs(energy) <= m_options.cutoff))
-        continue;
-      double scale = -energy * thickness();
-      if (std::abs(scale) < 1e-4)
-        continue;
+      if (components.size() > 1)
+        label = label.isEmpty() ? layer.name : layer.name + ": " + label;
+      emin = qMin(energy, emin);
+      emax = qMax(energy, emax);
+      energies.push_back({c, energy, label});
+    }
 
-      auto [va, vb] = getPairPositions(pair);
-
-      if (m_options.display == FrameworkOptions::Display::Tubes) {
-        if (inv) {
-          // Full tube from va to vb
-          FrameworkTube tube;
-          tube.startPos = va;
-          tube.endPos = vb;
-          tube.color = tubeColor;
-          tube.radius = std::abs(scale);
-          tube.label = label;
-          tubes.push_back(tube);
-        } else {
-          // Two half-tubes
-          QVector3D m = va + (vb - va) * 0.5;
-
-          FrameworkTube tubeA;
-          tubeA.startPos = va;
-          tubeA.endPos = m;
-          tubeA.color = tubeColor;
-          tubeA.radius = std::abs(scale);
-          tubeA.label = label + "_A";
-          tubes.push_back(tubeA);
-
-          FrameworkTube tubeB;
-          tubeB.startPos = m;
-          tubeB.endPos = vb;
-          tubeB.color = tubeColor;
-          tubeB.radius = std::abs(scale);
-          tubeB.label = label + "_B";
-          tubes.push_back(tubeB);
-        }
+    if (m_options.coloring == FrameworkOptions::Coloring::Value) {
+      // Blue (binding/negative) to White (neutral) to Orange (repulsive/positive)
+      // For tricolor map, ensure range spans from negative to positive
+      double minVal = qMin(emin, 0.0);
+      double maxVal = qMax(emax, 0.0);
+      ColorMap cmap("OrangeWhiteBlue", minVal, maxVal);
+      for (auto &[color, energy, label] : energies) {
+        color = cmap(energy);
       }
-      // Note: We could extend this to handle Display::Lines mode by creating
-      // thin tubes
+    }
+
+    const bool inv = pairSettings.allowInversion;
+    const auto selectedFragments = m_structure->selectedFragments();
+    ankerl::unordered_dense::set<FragmentIndex, FragmentIndexHash> selected(
+        selectedFragments.begin(), selectedFragments.end());
+
+    for (const auto &[fragIndex, molPairs] : fragmentPairs.pairs) {
+      for (const auto &[pair, uniqueIndex] : molPairs) {
+        if (selected.size() != 0) {
+          if (m_options.showOnlySelectedFragmentInteractions &&
+              selected.size() > 1) {
+            if (selected.find(pair.index.a) == selected.end() ||
+                selected.find(pair.index.b) == selected.end())
+              continue;
+          } else {
+            if (selected.find(pair.index.a) == selected.end() &&
+                selected.find(pair.index.b) == selected.end())
+              continue;
+          }
+        }
+        auto [tubeColor, energy, label] = energies[uniqueIndex];
+        if ((layer.cutoff != 0.0) && (std::abs(energy) <= layer.cutoff))
+          continue;
+        double scale = -energy * thickness();
+        if (std::abs(scale) < 1e-4)
+          continue;
+
+        auto [va, vb] = getPairPositions(pair);
+
+        if (m_options.display == FrameworkOptions::Display::Tubes) {
+          if (inv) {
+            // Full tube from va to vb
+            FrameworkTube tube;
+            tube.startPos = va;
+            tube.endPos = vb;
+            tube.color = tubeColor;
+            tube.radius = std::abs(scale);
+            tube.label = label;
+            tubes.push_back(tube);
+          } else {
+            // Two half-tubes
+            QVector3D m = va + (vb - va) * 0.5;
+
+            FrameworkTube tubeA;
+            tubeA.startPos = va;
+            tubeA.endPos = m;
+            tubeA.color = tubeColor;
+            tubeA.radius = std::abs(scale);
+            tubeA.label = label + "_A";
+            tubes.push_back(tubeA);
+
+            FrameworkTube tubeB;
+            tubeB.startPos = m;
+            tubeB.endPos = vb;
+            tubeB.color = tubeColor;
+            tubeB.radius = std::abs(scale);
+            tubeB.label = label + "_B";
+            tubes.push_back(tubeB);
+          }
+        }
+        // Note: We could extend this to handle Display::Lines mode by creating
+        // thin tubes
+      }
     }
   }
 

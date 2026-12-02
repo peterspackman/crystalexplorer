@@ -4,6 +4,7 @@
 #include <QColorDialog>
 #include <QDebug>
 #include <QFormLayout>
+#include <QHash>
 #include <QLabel>
 #include <QLocale>
 #include <QVBoxLayout>
@@ -14,6 +15,8 @@
 #include "settings.h"
 #include "icosphere_mesh.h"
 #include "meshinstance.h"
+#include <algorithm>
+#include <iterator>
 #include <occ/core/element.h>
 
 ChildPropertyController::ChildPropertyController(QWidget *parent)
@@ -146,12 +149,6 @@ void ChildPropertyController::setup() {
           [this]() { updatePairInteractionComponents(); });
 
   connect(frameworkTubeSizeSpinBox, &QDoubleSpinBox::valueChanged,
-          [this]() { emitFrameworkOptions(); });
-
-  connect(frameworkCutoffSpinBox, &QDoubleSpinBox::valueChanged,
-          [this]() { emitFrameworkOptions(); });
-
-  connect(componentComboBox, &QComboBox::currentIndexChanged,
           [this]() { emitFrameworkOptions(); });
 
   connect(frameworkColorComboBox, &QComboBox::currentIndexChanged, this,
@@ -332,19 +329,46 @@ void ChildPropertyController::updatePairInteractionComponents() {
   if (!m_pairInteractions)
     return;
 
-  QString currentComponent = componentComboBox->currentText();
-  componentComboBox->blockSignals(true);
-  auto values =
-      m_pairInteractions->interactionComponents(modelComboBox->currentText());
-  qDebug() << "Available components" << values;
-  componentComboBox->clear();
-  componentComboBox->insertItems(0, values);
-  auto idx = values.indexOf(currentComponent);
-  if (idx < 0) {
-    idx = values.indexOf("Total");
+  QHash<QString, QPair<bool, double>> previous;
+  while (frameworkComponentsLayout->rowCount()) {
+    auto *check = qobject_cast<QCheckBox *>(
+        frameworkComponentsLayout->itemAt(0, QFormLayout::LabelRole)->widget());
+    auto *cutoff = qobject_cast<QDoubleSpinBox *>(
+        frameworkComponentsLayout->itemAt(0, QFormLayout::FieldRole)->widget());
+    previous.insert(check->text(), {check->isChecked(), cutoff->value()});
+    frameworkComponentsLayout->removeRow(0);
   }
-  componentComboBox->setCurrentIndex((idx >= 0) ? idx : 0);
-  componentComboBox->blockSignals(false);
+
+  auto components =
+      m_pairInteractions->interactionComponents(modelComboBox->currentText());
+  components.sort(Qt::CaseInsensitive);
+  const auto total = std::find_if(components.begin(), components.end(),
+      [](const QString &name) { return name.compare("Total", Qt::CaseInsensitive) == 0; });
+  if (total != components.end()) {
+    components.move(std::distance(components.begin(), total), 0);
+  }
+
+  const bool hasPreviousChoices = std::any_of(
+      components.cbegin(), components.cend(),
+      [&previous](const QString &name) { return previous.contains(name); });
+  for (const auto &name : components) {
+    auto *check = new QCheckBox(name, this);
+    auto *cutoff = new QDoubleSpinBox(this);
+    cutoff->setRange(0.0, 9999.99);
+    cutoff->setSuffix(tr(" kJ/mol"));
+    cutoff->setAccessibleName(tr("%1 cutoff").arg(name));
+    cutoff->setToolTip(tr("Hide %1 interactions at or below this absolute energy.").arg(name));
+    const auto choice = previous.value(name, {
+        !hasPreviousChoices && name == components.front(), FrameworkOptions{}.cutoff});
+    check->setChecked(choice.first);
+    cutoff->setValue(choice.second);
+    cutoff->setEnabled(choice.first);
+    frameworkComponentsLayout->addRow(check, cutoff);
+
+    connect(check, &QCheckBox::toggled, cutoff, &QDoubleSpinBox::setEnabled);
+    connect(check, &QCheckBox::toggled, this, &ChildPropertyController::emitFrameworkOptions);
+    connect(cutoff, &QDoubleSpinBox::valueChanged, this, &ChildPropertyController::emitFrameworkOptions);
+  }
 
   emitFrameworkOptions();
 }
@@ -399,10 +423,17 @@ void ChildPropertyController::emitFrameworkOptions() {
   options.connectionMode = frameworkConnectionModeFromString(
       frameworkConnectionComboBox->currentText());
   options.customColor = m_customFrameworkColor;
-  options.component = componentComboBox->currentText();
+  options.components.emplace();
+  for (int row = 0; row < frameworkComponentsLayout->rowCount(); ++row) {
+    auto *check = qobject_cast<QCheckBox *>(
+        frameworkComponentsLayout->itemAt(row, QFormLayout::LabelRole)->widget());
+    auto *cutoff = qobject_cast<QDoubleSpinBox *>(
+        frameworkComponentsLayout->itemAt(row, QFormLayout::FieldRole)->widget());
+    if (check->isChecked())
+      options.components->append(FrameworkOptions::Component{check->text(), cutoff->value()});
+  }
   options.scale =
       0.001 * frameworkTubeSizeSpinBox->value(); // convert to A per kJ/mol
-  options.cutoff = frameworkCutoffSpinBox->value();
   options.display = m_frameworkDisplay;
   options.showOnlySelectedFragmentInteractions =
       frameworkShowOnlySelectionCheckBox->isChecked();

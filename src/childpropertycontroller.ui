@@ -821,18 +821,8 @@
           <string>Interaction Model</string>
          </property>
          <layout class="QGridLayout" name="gridLayout_6">
-          <item row="1" column="1">
-           <widget class="QComboBox" name="componentComboBox"/>
-          </item>
-          <item row="1" column="0">
-           <widget class="QLabel" name="componentLabel">
-            <property name="text">
-             <string>Component</string>
-            </property>
-            <property name="buddy">
-             <cstring>componentComboBox</cstring>
-            </property>
-           </widget>
+          <item row="1" column="0" colspan="2">
+           <layout class="QFormLayout" name="frameworkComponentsLayout"/>
           </item>
           <item row="0" column="1">
            <widget class="QComboBox" name="modelComboBox"/>
@@ -862,26 +852,6 @@
           <string>Framework Display</string>
          </property>
          <layout class="QGridLayout" name="gridLayout_5">
-          <item row="3" column="4">
-           <widget class="QDoubleSpinBox" name="frameworkCutoffSpinBox">
-            <property name="prefix">
-             <string/>
-            </property>
-            <property name="suffix">
-             <string> kJ/mol</string>
-            </property>
-           </widget>
-          </item>
-          <item row="3" column="3">
-           <widget class="QLabel" name="frameworkCutoffLabel">
-            <property name="text">
-             <string>Cutoff</string>
-            </property>
-            <property name="buddy">
-             <cstring>frameworkCutoffSpinBox</cstring>
-            </property>
-           </widget>
-          </item>
           <item row="3" column="0">
            <widget class="QLabel" name="frameworkTubeSizeLabel">
             <property name="text">
