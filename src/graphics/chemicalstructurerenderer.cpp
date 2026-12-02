@@ -747,7 +747,7 @@ void ChemicalStructureRenderer::draw(bool forPicking) {
     meshRenderer->release();
   }
 
-  m_frameworkRenderer->draw();
+  m_frameworkRenderer->draw(forPicking);
 
   // Draw new planes with instancing
   if (!forPicking && m_planeRenderer && m_planeRenderer->instanceCount() > 0) {

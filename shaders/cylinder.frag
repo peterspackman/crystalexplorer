@@ -83,6 +83,6 @@ void main()
     vec3 materialColor = applyPattern(color.xyz, generateUV(v_cylinderPosition));
     
     // Use unified shading
-    f_color = calculateShading(u_renderMode, materialColor, u_cameraPosVec, v_position, v_normal, color.w, selectionId);
+    f_color = calculateShading(u_renderMode, materialColor, u_cameraPosVec, v_position, v_normal, color.w * u_frameworkOpacity, selectionId);
     f_color = applyFog(f_color, u_depthFogColor, u_depthFogOffset, u_depthFogDensity, gl_FragCoord.z);
 }

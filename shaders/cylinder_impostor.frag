@@ -140,7 +140,7 @@ void main() {
 
   outputColor =
       calculateShading(u_renderMode, vColor, u_cameraPosVec, worldSpacePos.xyz,
-                       worldSpaceNormal.xyz, alpha, v_selection_id);
+                       worldSpaceNormal.xyz, alpha * u_frameworkOpacity, v_selection_id);
   outputColor = applyFog(outputColor, u_depthFogColor, u_depthFogOffset,
                          u_depthFogDensity, gl_FragDepth);
 }

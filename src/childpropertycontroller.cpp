@@ -5,6 +5,9 @@
 #include <QDebug>
 #include <QFormLayout>
 #include <QHash>
+#include <QHBoxLayout>
+#include <QSlider>
+#include <tuple>
 #include <QLabel>
 #include <QLocale>
 #include <QVBoxLayout>
@@ -329,13 +332,14 @@ void ChildPropertyController::updatePairInteractionComponents() {
   if (!m_pairInteractions)
     return;
 
-  QHash<QString, QPair<bool, double>> previous;
+  QHash<QString, std::tuple<bool, double, int>> previous;
   while (frameworkComponentsLayout->rowCount()) {
     auto *check = qobject_cast<QCheckBox *>(
         frameworkComponentsLayout->itemAt(0, QFormLayout::LabelRole)->widget());
-    auto *cutoff = qobject_cast<QDoubleSpinBox *>(
-        frameworkComponentsLayout->itemAt(0, QFormLayout::FieldRole)->widget());
-    previous.insert(check->text(), {check->isChecked(), cutoff->value()});
+    auto *controls = frameworkComponentsLayout->itemAt(0, QFormLayout::FieldRole)->widget();
+    const auto *cutoff = controls->findChild<QDoubleSpinBox *>();
+    const auto *opacity = controls->findChild<QSlider *>();
+    previous.insert(check->text(), {check->isChecked(), cutoff->value(), opacity->value()});
     frameworkComponentsLayout->removeRow(0);
   }
 
@@ -353,19 +357,37 @@ void ChildPropertyController::updatePairInteractionComponents() {
       [&previous](const QString &name) { return previous.contains(name); });
   for (const auto &name : components) {
     auto *check = new QCheckBox(name, this);
-    auto *cutoff = new QDoubleSpinBox(this);
+    auto *controls = new QWidget(this);
+    auto *layout = new QHBoxLayout(controls);
+    layout->setContentsMargins(0, 0, 0, 0);
+    auto *cutoff = new QDoubleSpinBox(controls);
+    auto *opacity = new QSlider(Qt::Horizontal, controls);
+    auto *percent = new QLabel(controls);
+    opacity->setRange(0, 100);
+    opacity->setTracking(false);
+    opacity->setAccessibleName(tr("%1 opacity").arg(name));
+    opacity->setToolTip(tr("Opacity: 0% is invisible, 100% is opaque."));
+    layout->addWidget(cutoff);
+    layout->addWidget(opacity, 1);
+    layout->addWidget(percent);
     cutoff->setRange(0.0, 9999.99);
     cutoff->setSuffix(tr(" kJ/mol"));
     cutoff->setAccessibleName(tr("%1 cutoff").arg(name));
     cutoff->setToolTip(tr("Hide %1 interactions at or below this absolute energy.").arg(name));
-    const auto choice = previous.value(name, {
-        !hasPreviousChoices && name == components.front(), FrameworkOptions{}.cutoff});
-    check->setChecked(choice.first);
-    cutoff->setValue(choice.second);
-    cutoff->setEnabled(choice.first);
-    frameworkComponentsLayout->addRow(check, cutoff);
+    const auto [checked, cutoffValue, opacityValue] = previous.value(name, {
+        !hasPreviousChoices && name == components.front(), FrameworkOptions{}.cutoff, 100});
+    check->setChecked(checked);
+    cutoff->setValue(cutoffValue);
+    opacity->setValue(opacityValue);
+    auto updatePercent = [percent](int value) { percent->setText(QString::number(value) + "%"); };
+    updatePercent(opacityValue);
+    controls->setEnabled(checked);
+    frameworkComponentsLayout->addRow(check, controls);
 
-    connect(check, &QCheckBox::toggled, cutoff, &QDoubleSpinBox::setEnabled);
+    connect(check, &QCheckBox::toggled, controls, &QWidget::setEnabled);
+    connect(opacity, &QSlider::sliderMoved, this, updatePercent);
+    connect(opacity, &QSlider::valueChanged, this, updatePercent);
+    connect(opacity, &QSlider::valueChanged, this, &ChildPropertyController::emitFrameworkOptions);
     connect(check, &QCheckBox::toggled, this, &ChildPropertyController::emitFrameworkOptions);
     connect(cutoff, &QDoubleSpinBox::valueChanged, this, &ChildPropertyController::emitFrameworkOptions);
   }
@@ -427,10 +449,13 @@ void ChildPropertyController::emitFrameworkOptions() {
   for (int row = 0; row < frameworkComponentsLayout->rowCount(); ++row) {
     auto *check = qobject_cast<QCheckBox *>(
         frameworkComponentsLayout->itemAt(row, QFormLayout::LabelRole)->widget());
-    auto *cutoff = qobject_cast<QDoubleSpinBox *>(
-        frameworkComponentsLayout->itemAt(row, QFormLayout::FieldRole)->widget());
-    if (check->isChecked())
-      options.components->append(FrameworkOptions::Component{check->text(), cutoff->value()});
+    if (!check->isChecked())
+      continue;
+    auto *controls = frameworkComponentsLayout->itemAt(row, QFormLayout::FieldRole)->widget();
+    const auto *cutoff = controls->findChild<QDoubleSpinBox *>();
+    const auto *opacity = controls->findChild<QSlider *>();
+    options.components->append(
+        FrameworkOptions::Component{check->text(), cutoff->value(), opacity->value() / 100.0f});
   }
   options.scale =
       0.001 * frameworkTubeSizeSpinBox->value(); // convert to A per kJ/mol

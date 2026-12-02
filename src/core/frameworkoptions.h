@@ -41,6 +41,7 @@ struct FrameworkOptions{
   struct Component {
     QString name;
     double cutoff;
+    float opacity{1.0f};
   };
   // When unset, use the single-component settings of existing callers.
   std::optional<QList<Component>> components;
