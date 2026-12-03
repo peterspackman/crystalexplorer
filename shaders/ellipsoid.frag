@@ -39,6 +39,6 @@ void main()
     vec3 materialColor = applyLines(v_color.xyz);
     
     // Use unified shading
-    f_color = calculateShading(u_renderMode, materialColor, u_cameraPosVec, v_position, v_normal, v_color.w, v_selection_id.xyz);
+    f_color = calculateShading(u_renderMode, materialColor, u_cameraPosVec, v_position, v_normal, v_color.w * u_frameworkOpacity, v_selection_id.xyz);
     f_color = applyFog(f_color, u_depthFogColor, u_depthFogOffset, u_depthFogDensity, gl_FragCoord.z);
 }

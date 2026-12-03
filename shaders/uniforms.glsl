@@ -1,4 +1,5 @@
 uniform float u_time;
+uniform float u_frameworkOpacity = 1.0;
 uniform float u_screenGamma;
 uniform vec2 u_viewport_size;
 uniform float u_ortho;

@@ -9,6 +9,8 @@
 #include "linerenderer.h"
 #include "rendereruniforms.h"
 #include "sphereimpostorrenderer.h"
+#include <memory>
+#include <vector>
 
 namespace cx::graphics {
 class SceneExportData;
@@ -33,9 +35,6 @@ public:
 
   void updateInteractions();
 
-  void beginUpdates();
-  void endUpdates();
-
   void forceUpdates();
 
   void setModel(const QString &);
@@ -45,20 +44,6 @@ public:
 
   // Export convenience method
   void getCurrentFrameworkForExport(SceneExportData &data) const;
-
-  [[nodiscard]] inline CylinderRenderer *cylinderRenderer() {
-    return m_cylinderRenderer;
-  }
-  [[nodiscard]] inline EllipsoidRenderer *ellipsoidRenderer() {
-    return m_ellipsoidRenderer;
-  }
-  [[nodiscard]] inline SphereImpostorRenderer *sphereImpostorRenderer() {
-    return m_sphereImpostorRenderer;
-  }
-  [[nodiscard]] inline CylinderImpostorRenderer *cylinderImpostorRenderer() {
-    return m_cylinderImpostorRenderer;
-  }
-  [[nodiscard]] inline LineRenderer *lineRenderer() { return m_lineRenderer; }
 
 signals:
   void frameworkChanged();
@@ -81,12 +66,16 @@ private:
   bool m_needsUpdate{true};
   float m_thicknessScale{1.0};
 
-  LineRenderer *m_lineRenderer{nullptr};
-  EllipsoidRenderer *m_ellipsoidRenderer{nullptr};
-  CylinderRenderer *m_cylinderRenderer{nullptr};
-  SphereImpostorRenderer *m_sphereImpostorRenderer{nullptr};
-  CylinderImpostorRenderer *m_cylinderImpostorRenderer{nullptr};
-  BillboardRenderer *m_labelRenderer{nullptr};
+  struct LayerRenderers {
+    float opacity{1.0f};
+    LineRenderer lines;
+    EllipsoidRenderer ellipsoids;
+    CylinderRenderer cylinders;
+    SphereImpostorRenderer sphereImpostors;
+    CylinderImpostorRenderer cylinderImpostors;
+  };
+  std::vector<std::unique_ptr<LayerRenderers>> m_layers;
+  BillboardRenderer m_labels;
 
   ChemicalStructure *m_structure{nullptr};
 

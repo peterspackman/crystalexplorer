@@ -136,7 +136,7 @@ void main() {
 
   // Use unified shading function
   outputColor = calculateShading(u_renderMode, v_color.xyz, u_cameraPosVec,
-                                 worldSpacePos.xyz, worldSpaceNormal.xyz, alpha,
+                                 worldSpacePos.xyz, worldSpaceNormal.xyz, alpha * u_frameworkOpacity,
                                  v_object_id);
   outputColor = applyFog(outputColor, u_depthFogColor, u_depthFogOffset,
                          u_depthFogDensity, gl_FragDepth);

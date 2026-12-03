@@ -13,6 +13,6 @@ void main() {
     }
     else {
         vec3 colorGammaCorrected = pow(v_color.xyz, vec3(1.0/u_screenGamma));
-        fColor = vec4(colorGammaCorrected, v_color.a);
+        fColor = vec4(colorGammaCorrected, v_color.a * u_frameworkOpacity);
     }
 }

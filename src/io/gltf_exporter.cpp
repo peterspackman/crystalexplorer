@@ -1085,7 +1085,10 @@ void GLTFExporter::addSpheresToAsset(
                                std::vector<const cx::graphics::ExportSphere *>>
       spheresByGroup;
   for (const auto &sphere : spheres) {
-    spheresByGroup[sphere.group].push_back(&sphere);
+    const auto group = sphere.group == "Framework"
+                           ? sphere.group + "/" + sphere.color.name(QColor::HexArgb)
+                           : sphere.group;
+    spheresByGroup[group].push_back(&sphere);
   }
 
   // Create separate mesh for each material group
@@ -1101,6 +1104,8 @@ void GLTFExporter::addSpheresToAsset(
           static_cast<float>(firstSphere.color.greenF()),
           static_cast<float>(firstSphere.color.blueF()),
           static_cast<float>(firstSphere.color.alphaF())};
+      if (firstSphere.color.alphaF() < 1.0f)
+        material.alphaMode = fastgltf::AlphaMode::Blend;
     }
     material.pbrData.metallicFactor = m_materialMetallic;
     material.pbrData.roughnessFactor = m_materialRoughness;
@@ -1205,7 +1210,7 @@ void GLTFExporter::addCylindersToAsset(
       QRgb, std::vector<const cx::graphics::ExportCylinder *>>
       cylindersByColor;
   for (const auto &cylinder : cylinders) {
-    cylindersByColor[cylinder.color.rgb()].push_back(&cylinder);
+    cylindersByColor[cylinder.color.rgba()].push_back(&cylinder);
   }
 
   // Create separate material and mesh for each unique color
@@ -1219,6 +1224,8 @@ void GLTFExporter::addCylindersToAsset(
     material.pbrData.baseColorFactor = {
         static_cast<float>(color.redF()), static_cast<float>(color.greenF()),
         static_cast<float>(color.blueF()), static_cast<float>(color.alphaF())};
+    if (color.alphaF() < 1.0f)
+      material.alphaMode = fastgltf::AlphaMode::Blend;
     material.pbrData.metallicFactor = m_materialMetallic;
     material.pbrData.roughnessFactor = m_materialRoughness;
 
