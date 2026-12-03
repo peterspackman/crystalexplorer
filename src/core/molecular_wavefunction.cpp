@@ -1,4 +1,5 @@
 #include "molecular_wavefunction.h"
+#include "chemicalstructure.h"
 #include <QDebug>
 #include <QFile>
 
@@ -109,7 +110,17 @@ void MolecularWavefunction::setOrbitalEnergies(
 }
 
 QString MolecularWavefunction::description() const {
-  return QString("%1/%2").arg(m_parameters.method).arg(m_parameters.basis);
+  const QString method = m_parameters.basis.isEmpty()
+                             ? m_parameters.method
+                             : QString("%1/%2").arg(m_parameters.method, m_parameters.basis);
+  auto *structure = qobject_cast<ChemicalStructure *>(parent());
+  if (!structure || atomIndices().empty())
+    return method;
+
+  const QString formula = structure->formulaSumForAtoms(atomIndices(), false);
+  const QString label = structure->getFragmentLabelForAtoms(atomIndices());
+  return label.contains(formula) ? QString("%1 | %2").arg(method, label)
+                                 : QString("%1 | %2 | %3").arg(method, formula, label);
 }
 
 QString MolecularWavefunction::fileSuffix() const {
