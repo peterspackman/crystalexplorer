@@ -21,7 +21,7 @@ QString fileFormatString(FileFormat fmt) {
 FileFormat fileFormatFromString(const QString &fmtString) {
   // Iterate through all FileFormat values
   for (const auto &fmt : availableFileFormats) {
-    if (fmtString.compare(fileFormatString(fmt), Qt::CaseInsensitive))
+    if (fmtString.compare(fileFormatString(fmt), Qt::CaseInsensitive) == 0)
       return fmt;
   }
   return FileFormat::OccWavefunction;

@@ -180,6 +180,13 @@ bool MolecularWavefunction::fromJson(const nlohmann::json &j) {
     j.at("totalEnergy").get_to(m_totalEnergy);
     m_fileFormat = wfn::fileFormatFromString(j["fileFormat"]);
     j.at("fileContents").get_to(m_rawContents);
+    // Older releases could save OCC JSON with a formatted-checkpoint tag.
+    if (m_fileFormat == wfn::FileFormat::Fchk) {
+      const auto first = QByteArrayView(m_rawContents).trimmed();
+      if (first.startsWith('{') && first.contains("\"molecular orbitals\"") &&
+          first.contains("\"basis functions\""))
+        m_fileFormat = wfn::FileFormat::OccWavefunction;
+    }
   } catch (nlohmann::json::parse_error &e) {
     qWarning() << "JSON parse error loading MolecularWavefunction:" << e.what();
     return false;
